@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Week Progress</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+:root {
+  --bg: #f7f7f5;
+  --fg: #1d1d1b;
+  --muted: #6b6b66;
+  --track: #e2e1dc;
+  --bar-start: #2f6fde;
+  --bar-end: #7b3fe4;
+  --card: #ffffff;
+  --border: #d6d5cf;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --fg: #ededea;
+    --muted: #9a9a94;
+    --track: #2c2c2a;
+    --bar-start: #4f8bf0;
+    --bar-end: #9a6af0;
+    --card: #1f1f1d;
+    --border: #3a3a37;
+  }
+}
+body {
+  font-family: Helvetica, Arial, sans-serif;
+  margin: 0;
+  padding: 24px 16px;
+  line-height: 1.4;
+  background: var(--bg);
+  color: var(--fg);
+}
+main {
+  max-width: 900px;
+  margin: 0 auto;
+}
+h1 {
+  font-size: 1.4rem;
+  margin: 0 0 24px;
+}
+.percent {
+  font-size: clamp(3.5rem, 16vw, 8rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.percent small {
+  font-size: 0.4em;
+  color: var(--muted);
+  font-weight: 400;
+}
+.track {
+  margin: 20px 0 12px;
+  height: 64px;
+  background: var(--track);
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+}
+.bar {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--bar-start), var(--bar-end));
+  transition: width 0.5s linear;
+}
+.ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ticks span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(127, 127, 127, 0.35);
+}
+.tick-labels {
+  position: relative;
+  height: 1.2em;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-bottom: 20px;
+}
+.tick-labels span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 28px;
+}
+.stat {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.stat .label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.stat .value {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px 16px;
+  background: var(--card);
+}
+legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+}
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+select, input {
+  font-size: 16px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.tz {
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="heading">Week progress</h1>
+
+  <div class="percent" id="percent">0<small>%</small></div>
+
+  <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="track">
+    <div class="bar" id="bar"></div>
+    <div class="ticks" id="ticks"></div>
+  </div>
+  <div class="tick-labels" id="tickLabels"></div>
+
+  <div class="stats">
+    <div class="stat"><div class="label">Time remaining</div><div class="value" id="remaining"></div></div>
+    <div class="stat"><div class="label">Time elapsed</div><div class="value" id="elapsed"></div></div>
+    <div class="stat"><div class="label">Week started</div><div class="value" id="started"></div></div>
+    <div class="stat"><div class="label">Week ends</div><div class="value" id="ends"></div></div>
+  </div>
+
+  <fieldset>
+    <legend>End of week</legend>
+    <div class="controls">
+      <label>Day
+        <select id="day">
+          <option value="0">Sunday</option>
+          <option value="1">Monday</option>
+          <option value="2">Tuesday</option>
+          <option value="3">Wednesday</option>
+          <option value="4">Thursday</option>
+          <option value="5">Friday</option>
+          <option value="6">Saturday</option>
+        </select>
+      </label>
+      <label>Time
+        <input type="time" id="time">
+      </label>
+    </div>
+    <div class="tz" id="tz"></div>
+  </fieldset>
+</main>
+
+<script>
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DEFAULT_DAY = 0;
+const DEFAULT_TIME = '00:00';
+const STORAGE_KEY = 'week-progress-settings';
+
+const daySelect = document.getElementById('day');
+const timeInput = document.getElementById('time');
+
+function parseTime(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value || '');
+  if (!match) return null;
+  const h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (h > 23 || m > 59) return null;
+  return { h, m };
+}
+
+function loadSettings() {
+  const params = new URLSearchParams(location.search);
+  let day = params.get('day');
+  let time = params.get('time');
+  if (day === null && time === null) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (saved) {
+        day = saved.day;
+        time = saved.time;
+      }
+    } catch (e) {}
+  }
+  day = parseInt(day, 10);
+  if (!(day >= 0 && day <= 6)) day = DEFAULT_DAY;
+  if (!parseTime(time)) time = DEFAULT_TIME;
+  return { day, time };
+}
+
+function saveSettings(settings) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch (e) {}
+  try {
+    const params = new URLSearchParams(location.search);
+    params.set('day', settings.day);
+    params.set('time', settings.time);
+    history.replaceState(null, '', '?' + params.toString());
+  } catch (e) {}
+}
+
+// Shift a local date by a number of calendar days, keeping the wall-clock
+// time, so weeks containing a DST change are still "the same time" at both ends.
+function addDays(date, days, h, m) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, h, m, 0, 0);
+  return d;
+}
+
+// Find the next occurrence (strictly after now) of the given weekday and time.
+function weekBounds(now, day, h, m) {
+  const diff = (day - now.getDay() + 7) % 7;
+  let end = addDays(now, diff, h, m);
+  if (end <= now) end = addDays(end, 7, h, m);
+  const start = addDays(end, -7, h, m);
+  return { start, end };
+}
+
+function formatDuration(ms) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts = [];
+  if (days) parts.push(days + 'd');
+  if (days || hours) parts.push(hours + 'h');
+  parts.push(String(minutes).padStart(days || hours ? 2 : 1, '0') + 'm');
+  parts.push(String(seconds).padStart(2, '0') + 's');
+  return parts.join(' ');
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+});
+const shortDay = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+
+let settings = loadSettings();
+let lastTickKey = null;
+
+function renderTicks(start, end) {
+  const key = start.getTime() + '-' + end.getTime();
+  if (key === lastTickKey) return;
+  lastTickKey = key;
+  const ticks = document.getElementById('ticks');
+  const labels = document.getElementById('tickLabels');
+  ticks.innerHTML = '';
+  labels.innerHTML = '';
+  const total = end - start;
+  // A tick at each local midnight within the week
+  let midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+  const points = [];
+  while (midnight < end) {
+    points.push(midnight);
+    midnight = new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() + 1);
+  }
+  points.forEach((point, i) => {
+    const pct = ((point - start) / total) * 100;
+    const tick = document.createElement('span');
+    tick.style.left = pct + '%';
+    ticks.appendChild(tick);
+    // Label each day in the middle of its slot
+    const next = points[i + 1] || end;
+    const mid = ((point - start) + (next - point) / 2) / total * 100;
+    if ((next - point) / total > 0.06) {
+      const label = document.createElement('span');
+      label.style.left = mid + '%';
+      label.textContent = shortDay.format(point);
+      labels.appendChild(label);
+    }
+  });
+  const firstSlot = (points[0] || end) - start;
+  if (firstSlot / total > 0.06) {
+    const label = document.createElement('span');
+    label.style.left = (firstSlot / 2 / total * 100) + '%';
+    label.textContent = shortDay.format(start);
+    labels.prepend(label);
+  }
+}
+
+function update() {
+  const now = new Date();
+  const { h, m } = parseTime(settings.time);
+  const { start, end } = weekBounds(now, settings.day, h, m);
+  const total = end - start;
+  const elapsed = now - start;
+  const pct = Math.min(100, Math.max(0, (elapsed / total) * 100));
+
+  document.getElementById('percent').innerHTML = pct.toFixed(2) + '<small>%</small>';
+  document.getElementById('bar').style.width = pct + '%';
+  document.getElementById('track').setAttribute('aria-valuenow', pct.toFixed(2));
+  document.getElementById('remaining').textContent = formatDuration(end - now);
+  document.getElementById('elapsed').textContent = formatDuration(elapsed);
+  document.getElementById('started').textContent = dateFormat.format(start);
+  document.getElementById('ends').textContent = dateFormat.format(end);
+  document.title = pct.toFixed(1) + '% · Week Progress';
+  renderTicks(start, end);
+}
+
+function applyControls() {
+  daySelect.value = String(settings.day);
+  timeInput.value = settings.time;
+}
+
+function onChange() {
+  const time = parseTime(timeInput.value) ? timeInput.value : settings.time;
+  settings = { day: parseInt(daySelect.value, 10), time };
+  saveSettings(settings);
+  lastTickKey = null;
+  update();
+}
+
+daySelect.addEventListener('change', onChange);
+timeInput.addEventListener('change', onChange);
+
+const tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'your local time zone';
+document.getElementById('tz').textContent =
+  'Times are in ' + tzName + ' (from your browser). Your setting is remembered in this browser and saved in the URL, so you can bookmark or share it.';
+
+// Remember whatever was loaded (including settings from a shared URL)
+// so a bare visit later picks them up from localStorage.
+saveSettings(settings);
+applyControls();
+update();
+setInterval(update, 1000);
+</script>
+</body>
+</html>
