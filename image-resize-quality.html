@@ -101,15 +101,18 @@
     /* The stage shows the image plus spare room on every side, so that the
        crop box can be dragged out past the edges of the image. */
     #stage-wrap {
+      position: relative;
       display: flex;
-      justify-content: center;
       background: #e4e6ea;
       border-radius: 10px;
       overflow: hidden;
     }
+    /* Zoomed in: the stage is larger than its frame, which then scrolls */
+    #stage-wrap.zoomed { overflow: auto; overscroll-behavior: contain; }
     #cropper {
       position: relative;
       flex: none;
+      margin: auto;
       user-select: none;
       -webkit-user-select: none;
     }
@@ -124,6 +127,7 @@
       pointer-events: none;
       -webkit-user-drag: none;
     }
+    #source-image.pixelated { image-rendering: pixelated; }
 
     .crop-box {
       box-sizing: border-box;
@@ -225,6 +229,9 @@
     .bg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
     .bg-row label { display: inline-flex; align-items: center; gap: 6px; }
     #background-color { width: 44px; height: 32px; padding: 0; border: 1px solid #bbb; border-radius: 6px; background: #fff; cursor: pointer; }
+    .zoom-row { display: flex; align-items: center; gap: 10px; }
+    .zoom-buttons button { width: 48px; font: inherit; font-size: 14px; }
+    .zoom-buttons button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 700; }
     .bg-status { font-size: 12px; color: #555; margin: -6px 0 0; }
     .plain-button {
       appearance: none;
@@ -287,7 +294,15 @@
           <button type="button" class="plain-button" id="background-auto">Auto-detect</button>
         </div>
         <p class="bg-status" id="background-status"></p>
-        <button type="button" class="plain-button" id="crop-reset">Reset crop</button>
+        <div class="zoom-row">
+          <span id="zoom-label">Zoom</span>
+          <div class="nudge-buttons zoom-buttons" id="zoom-buttons" role="group" aria-labelledby="zoom-label">
+            <button type="button" data-zoom="1" aria-pressed="true">1×</button>
+            <button type="button" data-zoom="2" aria-pressed="false">2×</button>
+            <button type="button" data-zoom="4" aria-pressed="false">4×</button>
+          </div>
+          <button type="button" class="plain-button" id="crop-reset">Reset crop</button>
+        </div>
       </div>
     </div>
   </section>
@@ -315,6 +330,7 @@
     const autoBackgroundButton = document.getElementById('background-auto');
     const backgroundStatus = document.getElementById('background-status');
     const resetCropButton = document.getElementById('crop-reset');
+    const zoomButtons = document.getElementById('zoom-buttons');
 
     const QUALITY_VALUES = [1, 0.9, 0.7, 0.5, 0.3];
     const OUTPUT_FORMATS = {
@@ -601,6 +617,8 @@
           background = { ...detected, manual: false, auto: detected };
           sourceImage.src = img.src;
           editor.hidden = false;       // shown BELOW the drop zone
+          view = null;
+          setZoom(1);
           updateBackgroundControls();
           layoutCropper();
           processImage(img);
@@ -712,6 +730,7 @@
     // per image pixel. It is re-fitted whenever a drag or nudge finishes.
     let view = null;
     let scale = 1;
+    let zoom = 1;                  // 2 or 4 magnifies the stage, which then scrolls inside its frame
 
     function cropEdges() {
       return { l: cropRect.x, t: cropRect.y, r: cropRect.x + cropRect.width, b: cropRect.y + cropRect.height };
@@ -727,14 +746,41 @@
       const l = Math.min(0, e.l), t = Math.min(0, e.t);
       const r = Math.max(currentImage.width, e.r), b = Math.max(currentImage.height, e.b);
       const margin = Math.max(16, Math.round(0.15 * Math.max(r - l, b - t)));
+      // The image point in the middle of the frame stays there.
+      const centre = view && {
+        x: view.x + (stageWrap.scrollLeft + stageWrap.clientWidth / 2 - stage.offsetLeft) / scale,
+        y: view.y + (stageWrap.scrollTop + stageWrap.clientHeight / 2 - stage.offsetTop) / scale
+      };
       view = { x: l - margin, y: t - margin, w: r - l + 2 * margin, h: b - t + 2 * margin };
-      const availableWidth = stageWrap.clientWidth || 300;
+      stageWrap.classList.toggle('zoomed', zoom > 1);
       const availableHeight = clamp(240, Math.round(window.innerHeight * 0.6), 640);
-      scale = Math.min(availableWidth / view.w, availableHeight / view.h, 4);
+      stageWrap.style.maxHeight = zoom > 1 ? `${availableHeight}px` : '';
+      // Measured without the stage, so that scrollbars do not shrink the fit.
+      stage.style.width = stage.style.height = '0px';
+      const availableWidth = stageWrap.clientWidth || 300;
+      scale = Math.min(availableWidth / view.w, availableHeight / view.h, 4) * zoom;
       stage.style.width = `${view.w * scale}px`;
       stage.style.height = `${view.h * scale}px`;
+      sourceImage.classList.toggle('pixelated', scale >= 3);
       positionCropper();
+      if (centre && zoom > 1) {
+        stageWrap.scrollLeft = (centre.x - view.x) * scale - stageWrap.clientWidth / 2;
+        stageWrap.scrollTop = (centre.y - view.y) * scale - stageWrap.clientHeight / 2;
+      }
     }
+
+    function setZoom(level) {
+      zoom = level;
+      zoomButtons.querySelectorAll('button').forEach(button => {
+        button.setAttribute('aria-pressed', String(Number(button.dataset.zoom) === zoom));
+      });
+      layoutCropper();
+    }
+
+    zoomButtons.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (button && currentImage && !dragState) setZoom(Number(button.dataset.zoom));
+    });
 
     function placeBox(el, x, y, w, h) {
       el.style.left = `${(x - view.x) * scale}px`;
@@ -790,6 +836,8 @@
         pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
+        startScrollX: stageWrap.scrollLeft,
+        startScrollY: stageWrap.scrollTop,
         start: cropEdges()
       };
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -804,8 +852,9 @@
     function onCropPointerMove(e) {
       if (!dragState || e.pointerId !== dragState.pointerId) return;
       e.stopPropagation();
-      const dx = Math.round((e.clientX - dragState.startX) / scale);
-      const dy = Math.round((e.clientY - dragState.startY) / scale);
+      // Includes any scrolling of the zoomed stage since the drag began.
+      const dx = Math.round((e.clientX - dragState.startX + stageWrap.scrollLeft - dragState.startScrollX) / scale);
+      const dy = Math.round((e.clientY - dragState.startY + stageWrap.scrollTop - dragState.startScrollY) / scale);
       const { mode, start } = dragState;
       const imgW = currentImage.width, imgH = currentImage.height;
       // A drag stays inside the stage; the stage grows when it is released.

@@ -389,3 +389,53 @@ def test_dragging_a_handle_past_the_image_adds_space(page: Page, unused_port_ser
     result = first_output_pixels(page, [[crop["width"] - 1, crop["height"] - 1]])
     assert result["size"] == [crop["width"], crop["height"]]
     assert result["pixels"] == [[255, 204, 0, 255]]
+
+
+def test_zoom_buttons_magnify_the_crop_stage(page: Page, unused_port_server):
+    unused_port_server.start(root)
+    load_page_with_yellow_image(page, unused_port_server.port)
+    # Crop to the blue square in the middle, at 1x.
+    page.evaluate(
+        "cropRect = { x: 80, y: 30, width: 40, height: 40 }; view = null; layoutCropper()"
+    )
+    base = page.evaluate("scale")
+
+    page.get_by_role("button", name="4×").click()
+    expect(page.get_by_role("button", name="4×")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    assert page.evaluate("scale") == base * 4
+    # The frame scrolls rather than the page, and stays centred on the image.
+    frame = page.evaluate(
+        """() => {
+      const wrap = document.getElementById("stage-wrap");
+      const box = document.querySelector(".crop-box").getBoundingClientRect();
+      const outer = wrap.getBoundingClientRect();
+      return {
+        scrolls: wrap.scrollWidth > wrap.clientWidth && wrap.scrollHeight > wrap.clientHeight,
+        offCentre: [
+          box.x + box.width / 2 - (outer.x + wrap.clientWidth / 2),
+          box.y + box.height / 2 - (outer.y + wrap.clientHeight / 2),
+        ],
+        pageOverflows: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    }"""
+    )
+    assert frame["scrolls"] and not frame["pageOverflows"]
+    assert abs(frame["offCentre"][0]) < 2 and abs(frame["offCentre"][1]) < 2
+
+    # Dragging still moves an edge by the right number of image pixels.
+    handle = page.locator(".crop-bar.right").bounding_box()
+    x = handle["x"] + handle["width"] / 2
+    y = handle["y"] + handle["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 5 * base * 4, y, steps=3)
+    page.mouse.up()
+    expect(page.locator("#crop-size")).to_have_text("35 × 40")
+
+    page.get_by_role("button", name="1×").click()
+    assert page.evaluate("scale") <= 4
+    assert page.evaluate(
+        "document.getElementById('stage-wrap').scrollWidth <= document.getElementById('stage-wrap').clientWidth"
+    )
