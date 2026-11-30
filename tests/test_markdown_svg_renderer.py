@@ -89,6 +89,34 @@ def test_named_gist_avoids_rate_limited_api(page: Page, unused_port_server, suff
     assert api_requests == []
 
 
+@pytest.mark.parametrize("kind", ["blob", "raw"])
+def test_github_file_page_loads_from_raw_host(page: Page, unused_port_server, kind):
+    unused_port_server.start(root)
+    raw_requests = []
+
+    def raw_content(route):
+        raw_requests.append(route.request.url)
+        route.fulfill(body="# From GitHub", content_type="text/plain")
+
+    page.route("https://raw.githubusercontent.com/**", raw_content)
+    page.route("https://github.com/**", lambda route: route.abort())
+    github_url = (
+        f"https://github.com/simonw/misc-datasette-notes/{kind}/main/"
+        "many-to-many/m2m-code-review-guide.md"
+    )
+    page.goto(
+        f"http://127.0.0.1:{unused_port_server.port}/markdown-svg-renderer.html?url="
+        + quote(github_url, safe="")
+    )
+    expect(page.locator("#output h1")).to_contain_text("From GitHub")
+    assert raw_requests == [
+        "https://raw.githubusercontent.com/simonw/misc-datasette-notes/main/"
+        "many-to-many/m2m-code-review-guide.md"
+    ]
+    # The address bar and URL field keep the link the user supplied.
+    assert quote(github_url, safe="") in page.url
+
+
 def test_ownerless_gist_keeps_api_loading(page: Page, unused_port_server):
     unused_port_server.start(root)
     page.route(

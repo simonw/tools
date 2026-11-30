@@ -350,7 +350,7 @@ body {
     </div>
     <div class="url-bar" id="url-bar">
       <input id="url-input" type="url" spellcheck="false"
-        placeholder="Raw markdown URL or https://gist.github.com/...">
+        placeholder="Markdown URL, GitHub file or https://gist.github.com/...">
       <button id="url-load" type="button">Load</button>
     </div>
     <div id="url-status"></div>
@@ -1932,6 +1932,16 @@ function normalizeSourceUrl(rawUrl) {
   return parsed.href;
 }
 
+// Rewrite github.com/owner/repo/blob/ref/path (or /raw/) page URLs to the
+// CORS-enabled raw.githubusercontent.com equivalent; other URLs pass through.
+function githubRawUrl(url) {
+  const parsed = new URL(url);
+  if (!/^(www\.)?github\.com$/i.test(parsed.hostname)) return url;
+  const m = /^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/.exec(parsed.pathname);
+  if (!m) return url;
+  return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}`;
+}
+
 async function fetchSource(url) {
   const sourceUrl = normalizeSourceUrl(url);
   const gistMatch = gistRe.exec(sourceUrl);
@@ -1961,8 +1971,8 @@ async function fetchSource(url) {
     }
     return first.content;
   }
-  // Plain raw markdown URL.
-  const res = await fetch(sourceUrl);
+  // GitHub file pages don't send CORS headers, but the raw host does.
+  const res = await fetch(githubRawUrl(sourceUrl));
   if (!res.ok) throw new Error(`Fetch returned ${res.status}`);
   return await res.text();
 }
@@ -2045,7 +2055,7 @@ Paste **markdown** here and watch it render on the right.
 - Lists, tables, blockquotes
 - Standard \`\`\`code\`\`\` blocks
 - Special SVG blocks with tabs
-- Load from a raw markdown URL or a Gist
+- Load from a raw markdown URL, a GitHub file page or a Gist
 - Collapsible \`<details>\` sections that [open when linked to](#reasoning)
 
 > SVG fenced blocks render as a tabbed component.
