@@ -1,3 +1,3 @@
-Extract text from PDF documents and images using optical character recognition (OCR) directly in your browser. The tool uses Tesseract.js for text recognition and PDF.js to handle multi-page PDF files, supporting over 100 languages and file formats including JPEG, PNG, and GIF. All processing occurs locally in your browser with no files being transmitted to external servers.
+OCR PDFs and images directly in your browser, using Tesseract.js for text recognition and PDF.js to render each PDF page to an image before OCR. Drop in or paste a PDF, JPG, PNG, or GIF, or load the built-in example, and choose from a long list of recognition languages with results appearing per page and in a combined full-document box when there are multiple pages. Nothing is uploaded to a server, since all processing happens locally in the browser.
 
-<!-- Generated from commit: 2dfe06e7d505ac26bf6045f62a60005c6ba19c8d -->
+<!-- Generated from commit: f5aa65d5ffefa4883cb36f04e676c0d6b4e39910 -->
