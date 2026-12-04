@@ -68,6 +68,10 @@ textarea {
   font-size: 14px;
   cursor: pointer;
 }
+.actions input {
+  padding: 0.5rem 0.75rem;
+  font-size: 16px;
+}
 </style>
 </head>
 <body>
@@ -79,6 +83,8 @@ textarea {
   
   <div class="actions">
     <button id="loadExampleButton" type="button" aria-label="Load example PDF">Load example PDF</button>
+    <button id="pasteButton" type="button">Paste image</button>
+    <input id="pasteInput" type="text" placeholder="Paste an image here" aria-label="Paste an image here" style="display: none;" />
   </div>
 
   <div class="dropzone" id="dropzone">
@@ -410,11 +416,62 @@ async function rerunOCR() {
 
 
 document.addEventListener('paste', (event) => {
-  const items = (event.clipboardData || event.originalEvent.clipboardData).items;
-  const images = Array.from(items).filter(item => item.type.indexOf('image') !== -1);
-  if (images.length) {
-    processFile(images[0].getAsFile());
+  const data = event.clipboardData;
+  if (!data) return;
+  let file = Array.from(data.files || []).find(f => f.type.startsWith('image/'));
+  if (!file) {
+    const item = Array.from(data.items || []).find(i => i.type.startsWith('image/'));
+    file = item && item.getAsFile();
   }
+  if (file) {
+    event.preventDefault();
+    if (fileSelectionAllowed) {
+      processFile(file);
+    }
+  }
+});
+
+// Mobile browsers (iPhone Safari) have no way to trigger a paste without a
+// focused editable element, so offer a button that reads the clipboard directly
+const pasteButton = document.getElementById('pasteButton');
+const pasteInput = document.getElementById('pasteInput');
+
+function showPasteInput() {
+  // Fallback: a text field the user can long-press and choose "Paste"
+  pasteButton.style.display = 'none';
+  pasteInput.style.display = '';
+}
+
+// Keep the fallback field empty - it only exists to receive paste events
+pasteInput.addEventListener('input', () => { pasteInput.value = ''; });
+
+if (!(navigator.clipboard && navigator.clipboard.read)) {
+  showPasteInput();
+}
+
+pasteButton.addEventListener('click', async () => {
+  if (!fileSelectionAllowed) return;
+  let items;
+  try {
+    items = await navigator.clipboard.read();
+  } catch (err) {
+    // Permission denied or paste prompt dismissed
+    console.error('Clipboard read failed:', err);
+    if (err.name !== 'NotAllowedError') {
+      showPasteInput();
+      pasteInput.focus();
+    }
+    return;
+  }
+  for (const item of items) {
+    const type = item.types.find(t => t.startsWith('image/'));
+    if (type) {
+      const blob = await item.getType(type);
+      processFile(new File([blob], 'pasted-image', { type }));
+      return;
+    }
+  }
+  alert('No image found on the clipboard');
 });
 
 async function convertPDFToImages(file) {
