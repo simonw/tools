@@ -1,3 +1,3 @@
-OCR PDFs and images directly in your browser, using Tesseract.js for text recognition and PDF.js to render each PDF page to an image before OCR. Drop in or paste a PDF, JPG, PNG, or GIF, or load the built-in example, and choose from a long list of recognition languages with results appearing per page and in a combined full-document box when there are multiple pages. Nothing is uploaded to a server, since all processing happens locally in the browser.
+OCR PDFs and images directly in your browser using Tesseract.js, with PDF.js rendering each PDF page to an image before recognition. Drop in, paste, or select a PDF, JPG, PNG, or GIF, or load the built-in example, then pick from a long list of recognition languages to see results per page as they finish, plus a combined full-document box when there are multiple pages. Changing the language reruns OCR on all pages, and nothing is uploaded to a server because all processing happens locally in the browser.
 
-<!-- Generated from commit: f5aa65d5ffefa4883cb36f04e676c0d6b4e39910 -->
+<!-- Generated from commit: 9ce0637fdbb01750b74f0d3dac44510f7044ceaf -->
