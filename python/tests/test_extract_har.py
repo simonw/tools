@@ -19,8 +19,8 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-def write_zip(path, members):
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as zf:
+def write_zip(path, members, compression=zipfile.ZIP_STORED):
+    with zipfile.ZipFile(path, "w", compression=compression) as zf:
         for name, data in members.items():
             zf.writestr(name, data)
 
@@ -82,6 +82,19 @@ class ExtractHarErrorTests(unittest.TestCase):
         data = bytearray(input_path.read_bytes())
         offset = data.index(payload)
         data[offset] ^= 0xFF  # corrupt stored bytes so the CRC check fails
+        input_path.write_bytes(bytes(data))
+        self.assertCleanError(self.invoke(input_path), "Invalid ZIP archive")
+
+    def test_corrupt_deflated_manifest_exits_non_zero(self):
+        input_path = self.dir / "deflate.zip"
+        write_zip(input_path, {"har.har": har([]) * 50}, zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(input_path) as zf:
+            info = zf.getinfo("har.har")
+        data = bytearray(input_path.read_bytes())
+        # Corrupt the start of the compressed stream (after the local header)
+        start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+        data[start] ^= 0xFF
+        data[start + 1] ^= 0xFF
         input_path.write_bytes(bytes(data))
         self.assertCleanError(self.invoke(input_path), "Invalid ZIP archive")
 

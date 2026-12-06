@@ -7,10 +7,15 @@
 
 import json
 import zipfile
+import zlib
 from pathlib import Path
 import click
 import mimetypes
 from urllib.parse import urlparse
+
+# Errors zipfile can raise while reading a damaged member
+# (CRC mismatch, corrupt or truncated deflate stream).
+MEMBER_READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
 def get_extension_for_mimetype(mimetype):
@@ -81,7 +86,7 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
             har_bytes = zf.read("har.har")
         except KeyError as exc:
             raise click.ClickException("har.har not found in archive") from exc
-        except zipfile.BadZipFile as exc:
+        except MEMBER_READ_ERRORS as exc:
             raise click.ClickException(f"Invalid ZIP archive: {harzip}") from exc
         try:
             har_content = json.loads(har_bytes)
@@ -143,7 +148,7 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
             except KeyError:
                 click.echo(f"Warning: File {file_ref} not found in archive", err=True)
                 continue
-            except zipfile.BadZipFile as exc:
+            except MEMBER_READ_ERRORS as exc:
                 raise click.ClickException(
                     f"Invalid ZIP archive: {harzip} (could not read {file_ref})"
                 ) from exc
