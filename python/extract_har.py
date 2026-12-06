@@ -78,13 +78,18 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
     with archive as zf:
         # Read the HAR JSON file
         try:
-            har_content = json.loads(zf.read("har.har"))
-        except KeyError:
-            click.echo("Error: har.har not found in archive", err=True)
-            return
-        except json.JSONDecodeError:
-            click.echo("Error: Invalid JSON in har.har", err=True)
-            return
+            har_bytes = zf.read("har.har")
+        except KeyError as exc:
+            raise click.ClickException("har.har not found in archive") from exc
+        except zipfile.BadZipFile as exc:
+            raise click.ClickException(f"Invalid ZIP archive: {harzip}") from exc
+        try:
+            har_content = json.loads(har_bytes)
+        except ValueError as exc:
+            # Covers json.JSONDecodeError and undecodable (non-UTF) bytes
+            raise click.ClickException("Invalid JSON in har.har") from exc
+        if not isinstance(har_content, dict):
+            raise click.ClickException("Invalid HAR in har.har: expected a JSON object")
 
         # Process each entry
         for entry in har_content.get("log", {}).get("entries", []):
@@ -138,6 +143,10 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
             except KeyError:
                 click.echo(f"Warning: File {file_ref} not found in archive", err=True)
                 continue
+            except zipfile.BadZipFile as exc:
+                raise click.ClickException(
+                    f"Invalid ZIP archive: {harzip} (could not read {file_ref})"
+                ) from exc
 
 
 if __name__ == "__main__":
