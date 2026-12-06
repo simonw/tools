@@ -41,7 +41,12 @@ class ExtractHarErrorTests(unittest.TestCase):
     def invoke(self, input_path, *mimetypes):
         return CliRunner().invoke(
             MODULE.extract_har,
-            [str(input_path), *(mimetypes or ("text/plain",)), "--output", str(self.out)],
+            [
+                str(input_path),
+                *(mimetypes or ("text/plain",)),
+                "--output",
+                str(self.out),
+            ],
         )
 
     def assertCleanError(self, result, message):
@@ -113,6 +118,56 @@ class ExtractHarErrorTests(unittest.TestCase):
         data[offset] ^= 0xFF
         input_path.write_bytes(bytes(data))
         self.assertCleanError(self.invoke(input_path), "could not read a.txt")
+
+    def test_directory_input_exits_non_zero(self):
+        result = self.invoke(self.dir)
+        self.assertNotEqual(result.exit_code, 0, result.output)
+        self.assertIn("is a directory", result.output)
+        self.assertNotIn("Traceback", result.output)
+        self.assertIsInstance(result.exception, SystemExit)
+
+    def test_malformed_har_structure_exits_non_zero(self):
+        cases = {
+            "null log": ({"log": None}, "log must be an object"),
+            "list log": ({"log": []}, "log must be an object"),
+            "null entries": ({"log": {"entries": None}}, "log.entries must be a list"),
+            "null entry": (
+                {"log": {"entries": [None]}},
+                "log.entries[0] must be an object",
+            ),
+            "string response": (
+                {"log": {"entries": [{"response": "x"}]}},
+                "log.entries[0].response must be an object",
+            ),
+        }
+        for name, (manifest, message) in cases.items():
+            with self.subTest(name):
+                input_path = self.dir / "malformed.zip"
+                write_zip(input_path, {"har.har": json.dumps(manifest)})
+                self.assertCleanError(self.invoke(input_path), message)
+
+    def test_null_optional_fields_are_treated_as_missing(self):
+        input_path = self.dir / "nulls.zip"
+        entries = [{"request": None, "response": None}, {"response": {"content": None}}]
+        write_zip(input_path, {"har.har": har(entries)})
+        result = self.invoke(input_path)
+        self.assertEqual(result.exit_code, 0, result.output)
+
+    def test_missing_referenced_file_warns_and_exits_zero(self):
+        input_path = self.dir / "missing-member.zip"
+        entries = [
+            {
+                "request": {"url": "https://example.com/gone.txt"},
+                "response": {
+                    "content": {"mimeType": "text/plain", "_file": "gone.txt"}
+                },
+            }
+        ]
+        write_zip(input_path, {"har.har": har(entries)})
+        result = self.invoke(input_path)
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Warning: File gone.txt not found in archive", result.output)
+        self.assertFalse((self.out / "gone.txt").exists())
 
     def test_empty_entries_is_a_successful_no_op(self):
         input_path = self.dir / "empty.zip"
