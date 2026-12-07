@@ -1,3 +1,3 @@
-Chat directly with any OpenAI Responses-compatible API endpoint using browser-accessible CORS headers. Configure custom endpoints with optional bearer token authentication and additional HTTP headers, create multiple conversations with different models and request settings, and persist everything locally in your browser.
+CORS Chat lets you converse directly with any OpenAI Responses-compatible API endpoint that allows browser CORS requests, with optional bearer token authentication and extra HTTP headers. Create multiple conversations per endpoint, each with its own model, system message, and request settings, and attach images by paste, drop, or file picker. Conversations, endpoint configuration, and resized images persist locally in your browser, and each completed response shows token counts, throughput, and elapsed time.
 
-<!-- Generated from commit: e324183dc489eff704e3cbb39beb6c8f903434c6 -->
+<!-- Generated from commit: cf00559d2a27b3ab1e202789aa60d072b6d6e61c -->
