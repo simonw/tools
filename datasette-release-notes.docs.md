@@ -1,0 +1,3 @@
+Datasette release notes to Markdown converts a release from the Datasette changelog.rst into GitHub-ready Markdown, using Sphinx in the browser via Pyodide. The page resolves intersphinx links against the objects.inv file of a docs site, makes internal links and images absolute, and lets you pick a release, copy the result, or view it in the docs. Sphinx warnings and the decoded inventory contents are shown for troubleshooting.
+
+<!-- Generated from commit: af52f20c0232db3034b32a523d456b9ea8f9aaf6 -->
