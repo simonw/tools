@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Datasette release notes to Markdown</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 20px;
+    line-height: 1.5;
+    color: #1f2328;
+  }
+  h1 { font-size: 1.6em; margin-bottom: 0.2em; }
+  .intro { margin-top: 0; color: #59636e; }
+  label { display: block; font-weight: 600; margin: 1em 0 0.3em; }
+  input[type=url], input[type=text], select {
+    width: 100%;
+    font-size: 15px;
+    padding: 6px 8px;
+    border: 1px solid #d1d9e0;
+    border-radius: 6px;
+  }
+  details { margin: 1em 0; }
+  summary { cursor: pointer; color: #59636e; }
+  .row { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 220px; }
+  button {
+    font-size: 15px;
+    padding: 6px 14px;
+    border: 1px solid #1f6feb;
+    background: #1f6feb;
+    color: white;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  button.secondary { background: white; color: #1f6feb; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  textarea {
+    width: 100%;
+    height: 32em;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    padding: 8px;
+    border: 1px solid #d1d9e0;
+    border-radius: 6px;
+  }
+  .hint { color: #59636e; font-size: 14px; margin: 0.4em 0; }
+  #inv-text { height: 24em; white-space: pre; overflow-wrap: normal; }
+  #status { color: #59636e; min-height: 1.5em; margin: 1em 0 0.5em; }
+  #status.error { color: #d1242f; }
+  #warnings pre { white-space: pre-wrap; font-size: 12px; background: #f6f8fa; padding: 8px; }
+  .output-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .output-header a { font-size: 14px; }
+  @media (max-width: 600px) {
+    body { padding: 10px; }
+    h1 { font-size: 1.3em; }
+  }
+</style>
+</head>
+<body>
+<h1>Datasette release notes to Markdown</h1>
+<p class="intro">Converts a release from the Datasette changelog into Markdown for a GitHub release, with links pointing at <a href="https://docs.datasette.io/en/latest/">docs.datasette.io</a>.</p>
+
+<label for="changelog-url">changelog.rst URL</label>
+<input type="text" id="changelog-url" spellcheck="false"
+  value="https://raw.githubusercontent.com/simonw/datasette/main/docs/changelog.rst">
+<label for="inv-url">objects.inv URL</label>
+<input type="text" id="inv-url" spellcheck="false"
+  value="https://docs.datasette.io/en/latest/objects.inv">
+<p class="hint">Links are resolved against the docs site that this objects.inv belongs to.</p>
+<p><button id="convert">Convert</button></p>
+
+<div id="status"></div>
+
+<div id="output" hidden>
+  <label for="version">Release</label>
+  <select id="version"></select>
+  <div class="output-header">
+    <label for="markdown">Markdown</label>
+    <span><a id="docs-link" href="#" target="_blank" rel="noopener">View in docs</a></span>
+  </div>
+  <textarea id="markdown" spellcheck="false"></textarea>
+  <p><button id="copy">Copy</button></p>
+  <details id="warnings" hidden>
+    <summary></summary>
+    <pre></pre>
+  </details>
+</div>
+
+<details id="inv-debug" hidden>
+  <summary>objects.inv contents</summary>
+  <label for="inv-filter">Filter</label>
+  <input type="text" id="inv-filter" spellcheck="false" placeholder="e.g. std:label json_api">
+  <p id="inv-count" class="hint"></p>
+  <textarea id="inv-text" readonly spellcheck="false"></textarea>
+</details>
+
+<script type="module">
+import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
+
+const $ = (id) => document.getElementById(id);
+const changelogUrlInput = $("changelog-url");
+const invUrlInput = $("inv-url");
+const convertButton = $("convert");
+const statusEl = $("status");
+const versionSelect = $("version");
+const markdownEl = $("markdown");
+const docsLink = $("docs-link");
+
+const params = new URLSearchParams(location.search);
+if (params.get("changelog")) changelogUrlInput.value = params.get("changelog");
+if (params.get("inv")) invUrlInput.value = params.get("inv");
+
+for (const input of [changelogUrlInput, invUrlInput]) {
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") convert();
+  });
+}
+
+// The docs site root is the directory that objects.inv lives in
+function docsBase() {
+  return new URL(".", invUrlInput.value.trim()).href.replace(/\/$/, "");
+}
+
+// objects.inv is four plain-text header lines followed by a zlib stream
+async function decodeInventory(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let offset = 0;
+  for (let i = 0; i < 4; i++) {
+    offset = bytes.indexOf(10, offset) + 1;
+    if (offset === 0) throw new Error("objects.inv is shorter than its four-line header");
+  }
+  const header = new TextDecoder().decode(bytes.subarray(0, offset));
+  if (!header.startsWith("# Sphinx inventory version 2")) {
+    throw new Error("Not a Sphinx version 2 inventory: " + header.split("\n")[0]);
+  }
+  const stream = new Blob([bytes.subarray(offset)]).stream()
+    .pipeThrough(new DecompressionStream("deflate"));
+  const body = await new Response(stream).text();
+  return { header, entries: body.split("\n").filter((line) => line.trim()) };
+}
+
+let inventory = null;
+const invFilter = $("inv-filter");
+
+function showInventory() {
+  if (!inventory) return;
+  const terms = invFilter.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const matching = inventory.entries.filter((line) => {
+    const lower = line.toLowerCase();
+    return terms.every((t) => lower.includes(t));
+  });
+  $("inv-count").textContent = terms.length
+    ? `${matching.length.toLocaleString()} of ${inventory.entries.length.toLocaleString()} entries`
+    : `${inventory.entries.length.toLocaleString()} entries. Each line is: name domain:role priority uri display-name. A $ in the uri stands for the name, and - as the display name means it is the same as the name.`;
+  $("inv-text").value = (terms.length ? "" : inventory.header) + matching.join("\n");
+}
+invFilter.addEventListener("input", showInventory);
+
+function setStatus(text, isError = false) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle("error", isError);
+}
+
+// Sphinx project config. Links to other pages are resolved by intersphinx
+// against objects.inv; the translator subclass makes links within the
+// changelog and image URLs absolute too, so a section can be pasted anywhere.
+const CONF_PY = `
+import os
+
+extensions = ["sphinx.ext.extlinks", "sphinx.ext.intersphinx", "sphinx_markdown_builder"]
+extlinks = {
+    "issue": ("https://github.com/simonw/datasette/issues/%s", "#%s"),
+    "pr": ("https://github.com/simonw/datasette/pull/%s", "#%s"),
+}
+BASE = os.environ["DOCS_BASE"].rstrip("/")
+intersphinx_mapping = {"datasette": (BASE, "objects.inv")}
+master_doc = "changelog"
+smartquotes = False
+markdown_http_base = BASE
+markdown_uri_doc_suffix = ".html"
+markdown_flavor = "github"
+
+
+def setup(app):
+    import posixpath
+    from sphinx_markdown_builder.translator import MarkdownTranslator
+
+    class AbsoluteLinksTranslator(MarkdownTranslator):
+        def _fetch_ref_uri(self, node):
+            if node.get("refid") is not None and node.get("internal", True):
+                page = self.builder.get_target_uri(self.builder.current_doc_name)
+                return f"{BASE}/{page}#{node['refid']}"
+            return super()._fetch_ref_uri(node)
+
+        def visit_image(self, node):
+            uri = node["uri"]
+            if "://" not in uri:
+                images = self.builder.env.images
+                name = images[uri][1] if uri in images else posixpath.basename(uri)
+                uri = f"{BASE}/_images/{name}"
+            alt = node.attributes.get("alt", "image")
+            self.add(f"![{alt}]({uri})")
+
+    app.set_translator("markdown", AbsoluteLinksTranslator, override=True)
+`;
+
+const BUILD_PY = `
+import concurrent.futures, io, os, shutil
+from sphinx.application import Sphinx
+from sphinx.util.console import nocolor
+from sphinx.util.docutils import docutils_namespace, patch_docutils
+
+nocolor()
+
+class SyncExecutor:
+    "intersphinx loads inventories in a thread pool, but Pyodide has no threads"
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def submit(self, fn, *args, **kwargs):
+        future = concurrent.futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except BaseException as e:
+            future.set_exception(e)
+        return future
+
+    def shutdown(self, *args, **kwargs):
+        pass
+
+
+concurrent.futures.ThreadPoolExecutor = SyncExecutor
+
+for d in ("/work/out", "/work/doctrees"):
+    shutil.rmtree(d, ignore_errors=True)
+warnings = io.StringIO()
+# Same isolation sphinx-build uses, so repeat builds in this process start clean
+with patch_docutils("/work/src"), docutils_namespace():
+    app = Sphinx(
+        "/work/src", "/work/src", "/work/out", "/work/doctrees", "markdown",
+        status=None, warning=warnings, freshenv=True,
+    )
+    app.build()
+with open("/work/out/changelog.md") as f:
+    markdown = f.read()
+(markdown, warnings.getvalue())
+`;
+
+let pyodidePromise = null;
+
+function getPyodide() {
+  if (!pyodidePromise) {
+    pyodidePromise = (async () => {
+      setStatus("Loading Python…");
+      const pyodide = await loadPyodide();
+      setStatus("Installing Sphinx…");
+      await pyodide.loadPackage("micropip");
+      const micropip = pyodide.pyimport("micropip");
+      await micropip.install(["sphinx==9.0.4", "sphinx-markdown-builder==0.6.11"]);
+      pyodide.FS.mkdirTree("/work/src");
+      pyodide.FS.writeFile("/work/src/conf.py", CONF_PY);
+      return pyodide;
+    })();
+    pyodidePromise.catch(() => { pyodidePromise = null; });
+  }
+  return pyodidePromise;
+}
+
+async function fetchOk(url, kind) {
+  const response = await fetch(url, { cache: "no-cache" });
+  if (!response.ok) {
+    throw new Error(`Could not fetch ${kind} (${response.status}): ${url}`);
+  }
+  return response;
+}
+
+let sections = [];
+
+// Split changelog.md into one entry per "## " heading
+function splitSections(markdown) {
+  const lines = markdown.split("\n");
+  const result = [];
+  let current = null;
+  let pendingAnchor = null;
+  for (const line of lines) {
+    const anchor = line.match(/^<a id="([^"]+)"><\/a>$/);
+    if (anchor) {
+      pendingAnchor = anchor[1];
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      current = { title: line.slice(3).trim(), anchor: pendingAnchor, lines: [] };
+      result.push(current);
+    } else if (current) {
+      current.lines.push(line);
+    }
+    if (line.trim()) pendingAnchor = null;
+  }
+  return result.map((s) => ({
+    title: s.title,
+    anchor: s.anchor,
+    body: s.lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n",
+  }));
+}
+
+function showSection() {
+  const section = sections[versionSelect.value];
+  if (!section) return;
+  markdownEl.value = section.body;
+  docsLink.href = `${builtBase}/changelog.html` + (section.anchor ? `#${section.anchor}` : "");
+}
+
+let builtBase = "";
+
+async function convert() {
+  convertButton.disabled = true;
+  try {
+    const base = docsBase();
+    const filesPromise = Promise.all([
+      fetchOk(changelogUrlInput.value.trim(), "changelog.rst").then((r) => r.text()),
+      fetchOk(invUrlInput.value.trim(), "objects.inv").then((r) => r.arrayBuffer()),
+    ]);
+    const pyodide = await getPyodide();
+    setStatus("Fetching changelog…");
+    const [rst, inv] = await filesPromise;
+
+    // Shown even if the build fails, since a bad inventory is a likely cause
+    inventory = await decodeInventory(inv);
+    $("inv-debug").hidden = false;
+    showInventory();
+
+    pyodide.FS.writeFile("/work/src/changelog.rst", rst);
+    pyodide.FS.writeFile("/work/src/objects.inv", new Uint8Array(inv));
+    setStatus("Converting…");
+    pyodide.runPython(`import os; os.environ["DOCS_BASE"] = ${JSON.stringify(base)}`);
+    const result = await pyodide.runPythonAsync(BUILD_PY);
+    const [markdown, warningText] = result.toJs();
+    result.destroy();
+    builtBase = base;
+
+    const previous = sections[versionSelect.value]?.title;
+    sections = splitSections(markdown);
+    versionSelect.innerHTML = "";
+    sections.forEach((s, i) => versionSelect.add(new Option(s.title, i)));
+    // ?version= picks the release on first load; after that keep the current pick
+    const wanted = params.get("version");
+    params.delete("version");
+    const match = sections.findIndex((s) =>
+      wanted ? s.title.split(" ")[0] === wanted : s.title === previous);
+    versionSelect.value = match >= 0 ? match : 0;
+    showSection();
+
+    const warningsEl = $("warnings");
+    // Images are linked to the docs site, so the local image file is never needed
+    const warningLines = warningText.split("\n")
+      .filter((line) => line.trim() && !line.includes("[image.not_readable]"))
+      .map((line) => line.replaceAll("/work/src/", ""));
+    warningsEl.hidden = warningLines.length === 0;
+    warningsEl.querySelector("summary").textContent =
+      `${warningLines.length} Sphinx warning${warningLines.length === 1 ? "" : "s"}`;
+    warningsEl.querySelector("pre").textContent = warningLines.join("\n");
+
+    $("output").hidden = false;
+    setStatus("");
+  } catch (err) {
+    console.error(err);
+    setStatus(err.message || String(err), true);
+  } finally {
+    convertButton.disabled = false;
+  }
+}
+
+versionSelect.addEventListener("change", showSection);
+convertButton.addEventListener("click", convert);
+
+$("copy").addEventListener("click", async () => {
+  const button = $("copy");
+  await navigator.clipboard.writeText(markdownEl.value);
+  button.textContent = "Copied";
+  setTimeout(() => { button.textContent = "Copy"; }, 1500);
+});
+
+convert();
+</script>
+</body>
+</html>
