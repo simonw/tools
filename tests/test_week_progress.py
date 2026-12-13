@@ -60,9 +60,11 @@ def test_each_bar_rolls_over_independently(page: Page, week_url):
     bars = page.get_by_role("progressbar")
     expect(bars.first).to_have_attribute("aria-valuenow", "99.99")
     expect(bars.last).to_have_attribute("aria-valuenow", "49.99")
+    expect(page.locator(".percent-remaining")).to_have_text(["0.01% remaining", "50.01% remaining"])
     page.clock.fast_forward(60_000)
     expect(bars.first).to_have_attribute("aria-valuenow", "0.00")
     expect(bars.last).to_have_attribute("aria-valuenow", "50.00")
+    expect(page.locator(".percent-remaining")).to_have_text(["100.00% remaining", "50.00% remaining"])
 
 
 def test_legacy_setting_and_single_week_link(page: Page, week_url):

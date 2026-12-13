@@ -92,18 +92,28 @@ section {
 }
 .week-heading {
   flex-wrap: wrap;
-  gap: 12px 20px;
+  gap: 12px;
+}
+.percentages {
+  display: flex;
+  align-items: baseline;
+  gap: clamp(8px, 1.5vw, 16px);
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.percent-remaining {
+  color: var(--muted);
+  font-size: clamp(0.875rem, 2vw, 1.125rem);
 }
 .percent {
-  margin-right: auto;
   font-size: clamp(2.75rem, 8vw, 4.5rem);
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
   line-height: 1;
   letter-spacing: -0.02em;
 }
 section:only-child .percent {
-  font-size: clamp(3.5rem, 12vw, 7rem);
+  /* Leave room for the controls even when the display rounds to 100.00%. */
+  font-size: clamp(3.5rem, 25vw - 8rem, 6.5rem);
 }
 .percent small {
   font-size: 0.4em;
@@ -235,6 +245,9 @@ section:only-child .remove {
   color: var(--muted);
 }
 @media (max-width: 760px) {
+  section:only-child .percent {
+    font-size: clamp(2.75rem, 14vw, 5rem);
+  }
   .controls {
     width: 100%;
     gap: 6px;
@@ -290,7 +303,10 @@ section:only-child .remove {
       <button class="remove">Remove</button>
     </div>
     <div class="week-heading">
-      <div class="percent"><span></span><small>%</small></div>
+      <div class="percentages">
+        <div class="percent"><span></span><small>%</small></div>
+        <div class="percent-remaining"></div>
+      </div>
       <div class="controls">
         <span>Ends</span>
         <select aria-label="End day"></select>
@@ -496,9 +512,11 @@ function createWeek(setting) {
     const { start, end } = weekBounds(now, setting.day, h, m);
     const elapsed = now - start;
     const pct = elapsed / (end - start) * 100;
-    section.querySelector('.percent span').textContent = pct.toFixed(2);
+    const displayed = pct.toFixed(2);
+    section.querySelector('.percent span').textContent = displayed;
+    section.querySelector('.percent-remaining').textContent = (100 - Number(displayed)).toFixed(2) + '% remaining';
     section.querySelector('.bar').style.width = pct + '%';
-    track.setAttribute('aria-valuenow', pct.toFixed(2));
+    track.setAttribute('aria-valuenow', displayed);
     section.querySelector('.remaining').textContent = formatDuration(end - now);
     section.querySelector('.elapsed').textContent = formatDuration(elapsed);
     if (lastEnd !== end.getTime()) {
