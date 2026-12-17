@@ -129,13 +129,23 @@ def generate_documentation(client, html_file_path, previous_description=None):
 
 
 def describe_error(exc):
-    """Report the failure without logging credentials or request/response bodies."""
+    """Report the failure without dumping credentials or request/response bodies."""
     details = type(exc).__name__
     if isinstance(exc, (anthropic.WorkloadIdentityError, anthropic.APIStatusError)):
         if exc.status_code:
             details += f" HTTP {exc.status_code}"
         if exc.request_id:
             details += f" (request {exc.request_id})"
+    # A Messages API 400 can mean a request validation or billing problem.
+    # Only show its message, never an OAuth response or the full exception.
+    if isinstance(exc, anthropic.BadRequestError) and isinstance(exc.body, dict):
+        error = exc.body.get("error")
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            message = " ".join(error["message"].split())
+            message = re.sub(
+                r"(?i)\bbearer\s+\S+|sk-ant-\S+|[\w.-]{32,}", "[redacted]", message
+            )
+            details += f" — {message[:400]}"
     return details
 
 

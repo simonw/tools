@@ -115,3 +115,41 @@ def test_failed_exchange_preserves_docs_and_does_not_log_tokens(
     assert "WorkloadIdentityError HTTP 403" in output.out
     assert "req_example" in output.out
     assert "test-jwt" not in output.out + output.err
+
+
+def test_messages_error_reports_reason_without_credentials(
+    tmp_path, run_generator, capsys
+):
+    (tmp_path / "tool.html").write_text("<p>Tool</p>")
+
+    def reject(request):
+        if request.url.path == "/v1/oauth/token":
+            return httpx2.Response(
+                200,
+                json={
+                    "access_token": "fake-token",
+                    "expires_in": 600,
+                    "token_type": "Bearer",
+                },
+            )
+        return httpx2.Response(
+            400,
+            headers={"request-id": "req_example"},
+            json={
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": "Workspace limit reached.\nBearer fake-token sk-ant-secret",
+                },
+                "extra": "do not print",
+            },
+        )
+
+    assert run_generator(reject) == 1
+    output = capsys.readouterr().out
+    assert "BadRequestError HTTP 400 (request req_example)" in output
+    assert "Workspace limit reached. [redacted] [redacted]" in output
+    assert "fake-token" not in output
+    assert "sk-ant-secret" not in output
+    assert "do not print" not in output
+    assert not (tmp_path / "tool.docs.md").exists()
