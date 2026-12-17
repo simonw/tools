@@ -1,0 +1,3 @@
+The page is an interactive 3D viewer that lets you place ten UK mountain ranges inside a model of the Grand Canyon and check whether each fits below the South or North Rim reference height. It supports moving, rotating, flipping and auto-settling a range, a cross-section view, a walk mode on the canyon floor, and a comparison table of the best placements found. Users can also download the current placement as a GLB file at true scale.
+
+<!-- Generated from commit: 57984cd2561f938f3a5add0909a1ab27aee152c5 -->

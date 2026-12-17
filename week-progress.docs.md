@@ -1,3 +1,3 @@
-Week Progress shows what percentage of the current week has elapsed, with a gradient progress bar, day tick marks, and stats for time remaining, time elapsed, and the week's start and end. The week boundary is set by an end-of-week day and time, which users choose from dropdown and time controls. The chosen setting is saved in the browser and mirrored in the URL so it can be bookmarked or shared, and times are shown in the browser's local time zone.
+Week Progress shows what percentage of each week has elapsed, with a gradient progress bar, day tick marks, and stats for time remaining, time elapsed, and the week's start and end. Each counter has an optional title and its own end-of-week day and time, chosen from a dropdown and time input, and counters can be added or removed as needed. All counters are saved in the browser and mirrored in the URL so they can be bookmarked or shared, and times are shown in the browser's local time zone.
 
-<!-- Generated from commit: e6b48c9de01e259a28c6551cf7b1b773009db45a -->
+<!-- Generated from commit: 765e154c289cebb85127c91ef59bc563595dd120 -->

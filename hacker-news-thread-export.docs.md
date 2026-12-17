@@ -1,3 +1,3 @@
-Export Hacker News discussion threads in a formatted, hierarchical structure by providing a post ID or direct link to the thread. The tool fetches all comments from the specified post and organizes them with numbered paths that show the conversation structure, making it easy to read and copy the entire discussion for archival or sharing purposes.
+Hacker News thread export accepts a story or comment URL or numeric ID, fetches the full discussion from the Algolia HN API, and renders it as plain text with numbered paths like [1.2.1] that reflect reply depth. Users can copy the result as plain text, Markdown with linked paths and formatted comment bodies, or raw JSON, and can copy a share URL that reloads the same thread via an id query parameter.
 
-<!-- Generated from commit: aa30eeebb9583ba36d2c3d9ac2794e70199385c5 -->
+<!-- Generated from commit: c93cfd150630b4410acbd85a51560c8131d56d18 -->
