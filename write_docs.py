@@ -1,6 +1,16 @@
 # /// script
 # requires-python = ">=3.12"
+# dependencies = ["anthropic>=1.17,<2"]
 # ///
+
+import argparse
+import glob
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import anthropic
 
 PROMPT = """
 Write or update a paragraph of documentation for this page as markdown.
@@ -18,14 +28,12 @@ Instead of starting with something like "This AppX is a web application for..."
 start with "AppX reports..." or similar
 """.strip()
 
-import os
-import subprocess
-import glob
-import re
-import argparse
-from pathlib import Path
-
 COMMIT_MARKER_RE = re.compile(r"<!-- Generated from commit: ([a-f0-9]+) -->")
+AUTH_ERRORS = (
+    anthropic.WorkloadIdentityError,
+    anthropic.CredentialsError,
+    anthropic.AuthenticationError,
+)
 
 
 def get_current_commit_hash(file_path):
@@ -100,20 +108,35 @@ Current HTML:
 """.strip()
 
 
-def generate_documentation(html_file_path, previous_description=None):
+def generate_documentation(client, html_file_path, previous_description=None):
     """Generate documentation for an HTML file using Claude."""
-    try:
-        result = subprocess.run(
-            ["llm", "-m", "claude-haiku-5.5", "--system", PROMPT],
-            input=build_llm_input(html_file_path, previous_description),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return result.stdout.strip()
-    except subprocess.CalledProcessError as e:
-        print(f"Error generating documentation for {html_file_path}: {e}")
+    message = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=1024,
+        system=PROMPT,
+        messages=[
+            {
+                "role": "user",
+                "content": build_llm_input(html_file_path, previous_description),
+            }
+        ],
+    )
+    if message.stop_reason != "end_turn":
+        print(f"Incomplete description for {html_file_path} ({message.stop_reason})")
         return None
+    text = "".join(block.text for block in message.content if block.type == "text")
+    return text.strip()
+
+
+def describe_error(exc):
+    """Report the failure without logging credentials or request/response bodies."""
+    details = type(exc).__name__
+    if isinstance(exc, (anthropic.WorkloadIdentityError, anthropic.APIStatusError)):
+        if exc.status_code:
+            details += f" HTTP {exc.status_code}"
+        if exc.request_id:
+            details += f" (request {exc.request_id})"
+    return details
 
 
 def main():
@@ -131,6 +154,18 @@ def main():
     )
     args = parser.parse_args()
 
+    if args.dry_run:
+        return update_docs(args, None)
+
+    # The SDK exchanges the GitHub OIDC token on the first request and caches
+    # the resulting access token across all pages in this run.
+    with anthropic.Anthropic(
+        default_headers={"anthropic-version": "2026-10-21"}
+    ) as client:
+        return update_docs(args, client)
+
+
+def update_docs(args, client):
     # Find all HTML files in the repository
     html_files = glob.glob(f"{args.path}/**/*.html", recursive=True)
 
@@ -139,6 +174,7 @@ def main():
 
     updated_count = 0
     skipped_count = 0
+    failed_count = 0
 
     for html_file in html_files:
         html_path = Path(html_file)
@@ -178,10 +214,21 @@ def main():
             print(f"  Generating documentation for {html_file}")
 
         previous_description = extract_previous_description_from_docs(docs_file)
-        doc_content = generate_documentation(html_file, previous_description)
+        try:
+            doc_content = generate_documentation(
+                client, html_file, previous_description
+            )
+        except anthropic.AnthropicError as exc:
+            print(
+                f"Error generating documentation for {html_file}: {describe_error(exc)}"
+            )
+            failed_count += 1
+            if isinstance(exc, AUTH_ERRORS):
+                break
+            continue
         if not doc_content:
             print(f"  Failed to generate documentation for {html_file}")
-            skipped_count += 1
+            failed_count += 1
             continue
 
         # Add the commit hash marker
@@ -197,9 +244,11 @@ def main():
         updated_count += 1
 
     print(
-        f"Documentation process complete: {updated_count} files updated, {skipped_count} files skipped."
+        f"Documentation process complete: {updated_count} files updated, "
+        f"{skipped_count} files skipped, {failed_count} files failed."
     )
+    return 1 if failed_count else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

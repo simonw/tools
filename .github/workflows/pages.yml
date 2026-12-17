@@ -34,12 +34,26 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install markdown llm 'llm-anthropic>=0.20' tree-sitter tree-sitter-html tree-sitter-javascript
+          python -m pip install markdown 'anthropic>=1.17,<2' tree-sitter tree-sitter-html tree-sitter-javascript
+
+      # Generate before gather_links.py reads descriptions for tools.json.
+      - name: Generate tool descriptions with Claude
+        uses: actions/github-script@v8
+        continue-on-error: true  # Keep publishing the tools if generation fails.
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: fdrl_01M2QYw9Fygv6MRNxGeHxDxv
+          ANTHROPIC_ORGANIZATION_ID: b320df16-c763-4455-b901-3f7d54e9a012
+          ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01UEQGLgacqRDxdrE1WUHvdK
+          ANTHROPIC_WORKSPACE_ID: wrkspc_01Er5M3Z1YwiPaqLAjankXUj
+        with:
+          script: |
+            const token = await core.getIDToken('https://api.anthropic.com');
+            core.setSecret(token);
+            await exec.exec('python', ['write_docs.py'], {
+              env: { ...process.env, ANTHROPIC_IDENTITY_TOKEN: token },
+            });
 
       - name: Build site
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GENERATE_LLM_DOCS: "1"
         run: sh build.sh
 
       - name: Find modified docs stems
