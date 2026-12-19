@@ -7,10 +7,15 @@
 
 import json
 import zipfile
+import zlib
 from pathlib import Path
 import click
 import mimetypes
 from urllib.parse import urlparse
+
+# Errors zipfile can raise while reading a damaged member
+# (CRC mismatch, corrupt or truncated deflate stream).
+MEMBER_READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
 def get_extension_for_mimetype(mimetype):
@@ -30,6 +35,18 @@ def get_extension_for_mimetype(mimetype):
     return fallbacks.get(mimetype, ".bin")
 
 
+def _object_field(obj, key, where):
+    """Return obj[key] as a dict: missing or null means {}, other types are errors."""
+    value = obj.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise click.ClickException(
+            f"Invalid HAR in har.har: {where}.{key} must be an object"
+        )
+    return value
+
+
 def extract_path_from_url(url):
     """Convert a URL into a filesystem path, preserving the path structure."""
     parsed = urlparse(url)
@@ -46,7 +63,7 @@ def extract_path_from_url(url):
 
 
 @click.command()
-@click.argument("harzip", type=click.Path(exists=True))
+@click.argument("harzip", type=click.Path(exists=True, dir_okay=False))
 @click.argument("mimetypes", nargs=-1, required=True)
 @click.option(
     "-o",
@@ -70,21 +87,47 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
     output_dir = Path(output)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    with zipfile.ZipFile(harzip) as zf:
+    try:
+        archive = zipfile.ZipFile(harzip)
+    except zipfile.BadZipFile as exc:
+        raise click.ClickException(f"Invalid ZIP archive: {harzip}") from exc
+    except OSError as exc:
+        raise click.ClickException(f"Could not open {harzip}: {exc}") from exc
+
+    with archive as zf:
         # Read the HAR JSON file
         try:
-            har_content = json.loads(zf.read("har.har"))
-        except KeyError:
-            click.echo("Error: har.har not found in archive", err=True)
-            return
-        except json.JSONDecodeError:
-            click.echo("Error: Invalid JSON in har.har", err=True)
-            return
+            har_bytes = zf.read("har.har")
+        except KeyError as exc:
+            raise click.ClickException("har.har not found in archive") from exc
+        except MEMBER_READ_ERRORS as exc:
+            raise click.ClickException(f"Invalid ZIP archive: {harzip}") from exc
+        try:
+            har_content = json.loads(har_bytes)
+        except ValueError as exc:
+            # Covers json.JSONDecodeError and undecodable (non-UTF) bytes
+            raise click.ClickException("Invalid JSON in har.har") from exc
+        if not isinstance(har_content, dict):
+            raise click.ClickException("Invalid HAR in har.har: expected a JSON object")
+
+        log = har_content.get("log", {})
+        if not isinstance(log, dict):
+            raise click.ClickException("Invalid HAR in har.har: log must be an object")
+        entries = log.get("entries", [])
+        if not isinstance(entries, list):
+            raise click.ClickException(
+                "Invalid HAR in har.har: log.entries must be a list"
+            )
 
         # Process each entry
-        for entry in har_content.get("log", {}).get("entries", []):
-            response = entry.get("response", {})
-            content = response.get("content", {})
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                raise click.ClickException(
+                    f"Invalid HAR in har.har: log.entries[{index}] must be an object"
+                )
+            where = f"log.entries[{index}]"
+            response = _object_field(entry, "response", where)
+            content = _object_field(response, "content", f"{where}.response")
 
             # Check if this entry matches our MIME type filter
             if content.get("mimeType") not in mimetypes:
@@ -95,7 +138,7 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
             if not file_ref:
                 continue
 
-            request_url = entry.get("request", {}).get("url", "")
+            request_url = _object_field(entry, "request", where).get("url", "")
 
             try:
                 # Extract the file
@@ -133,6 +176,10 @@ def extract_har(harzip, mimetypes, output, paths, pretty_json):
             except KeyError:
                 click.echo(f"Warning: File {file_ref} not found in archive", err=True)
                 continue
+            except MEMBER_READ_ERRORS as exc:
+                raise click.ClickException(
+                    f"Invalid ZIP archive: {harzip} (could not read {file_ref})"
+                ) from exc
 
 
 if __name__ == "__main__":
