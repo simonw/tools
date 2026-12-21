@@ -30,7 +30,7 @@ class LLM {
     // Set default models per provider
     const defaultModels = {
       openai: 'gpt-4o-mini',
-      anthropic: 'claude-3-5-haiku-latest',
+      anthropic: 'claude-haiku-4-5-20251001',
       gemini: 'gemini-2.0-flash'
     };
     this.model = options.model || defaultModels[this.provider];
