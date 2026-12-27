@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Speech cleanup</title>
+  <style>
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  font-family: Helvetica, Arial, sans-serif;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 20px;
+  line-height: 1.5;
+  color: #222;
+  background: #fff;
+}
+
+h1 {
+  font-size: 28px;
+  margin: 0 0 12px;
+}
+
+h2 {
+  font-size: 18px;
+  margin: 24px 0 8px;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  font-size: 16px;
+}
+
+button {
+  padding: 9px 16px;
+  border: 1px solid #aaa;
+  border-radius: 4px;
+  background: #f5f5f5;
+  color: #222;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #fff;
+}
+
+.drop-zone {
+  display: block;
+  border: 2px dashed #999;
+  border-radius: 6px;
+  padding: 28px 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.drop-zone:hover,
+.drop-zone.drag-over,
+.drop-zone:focus-within {
+  border-color: #1565c0;
+  background: #f0f6fd;
+}
+
+.drop-zone input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.settings {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 16px;
+  align-items: center;
+  margin: 20px 0;
+}
+
+.settings select {
+  width: 100%;
+  max-width: 360px;
+  padding: 6px;
+}
+
+.settings input {
+  width: 72px;
+  padding: 6px;
+}
+
+.note {
+  font-size: 14px;
+  color: #555;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+}
+
+progress,
+audio {
+  width: 100%;
+}
+
+progress {
+  margin-top: 16px;
+}
+
+#status {
+  min-height: 1.5em;
+}
+
+#status.error {
+  color: #b71c1c;
+}
+
+@media (max-width: 600px) {
+  body {
+    padding: 12px;
+  }
+}
+  </style>
+</head>
+<body>
+  <h1>Speech cleanup</h1>
+  <p>Remove noise and echo from a speech recording using NVIDIA's <a href="https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE">RE-USE</a> model. It runs in your browser, so your audio is not uploaded. The first run downloads the 39 MB model from Hugging Face.</p>
+
+  <label class="drop-zone" id="drop-zone">
+    <input type="file" id="file" accept="audio/*,video/*">
+    <span id="drop-text">Drop an audio or video file here, or click to choose one</span>
+  </label>
+  <p><button id="sample" type="button">Use NVIDIA's sample</button></p>
+
+  <div id="original" hidden>
+    <h2>Original</h2>
+    <audio id="in" controls></audio>
+  </div>
+
+  <div class="settings">
+    <label for="engine">Run on</label>
+    <select id="engine">
+      <option value="webgpu">GPU (WebGPU)</option>
+      <option value="wasm">CPU (WebAssembly, much slower)</option>
+    </select>
+    <label for="rate">Sample rate</label>
+    <select id="rate">
+      <option value="auto">Match the file</option>
+      <option value="16000">16 kHz (fastest)</option>
+      <option value="24000">24 kHz</option>
+      <option value="44100">44.1 kHz</option>
+      <option value="48000">48 kHz</option>
+    </select>
+    <label for="overlap">Chunk overlap</label>
+    <select id="overlap">
+      <option value="0.5">50% (NVIDIA's setting)</option>
+      <option value="0.1">10% (faster on long files)</option>
+    </select>
+    <label for="workers" class="cpu-only">CPU workers</label>
+    <span class="cpu-only"><input type="number" id="workers" min="1" max="32"> <span id="memnote" class="note"></span></span>
+  </div>
+
+  <div class="actions">
+    <button id="go" class="primary" type="button" disabled>Clean up</button>
+    <button id="cancel" type="button" hidden>Cancel</button>
+  </div>
+  <progress id="bar" max="1" value="0" hidden></progress>
+  <p id="status" role="status"></p>
+
+  <div id="result" hidden>
+    <h2>Cleaned</h2>
+    <audio id="out" controls></audio>
+    <p><a id="download">Download WAV</a></p>
+  </div>
+
+  <p class="note">The CPU engine is adapted from <a href="https://github.com/altunenes/re-use-rs">re-use-rs</a> and the GPU engine is from <a href="https://github.com/geronimi73/re-use-demo">re-use-demo</a>. The model is released under <a href="https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE/blob/main/LICENSE">OpenMDW-1.1</a>. This page is not affiliated with NVIDIA.</p>
+
+<!-- Runs in a Web Worker, started from a Blob URL. Handles both engines. -->
+<script type="text/plain" id="worker-source">
+// ---------------------------------------------------------------- worker messages
+// In: {type: "init", engine, gpuScript, module, weights} | {type: "chunk", id, x, rate}
+
+let gpu, cpu;
+let current = -1;
+
+function check(failed) {
+  if (failed) throw new Error(new TextDecoder().decode(new Uint8Array(cpu.memory.buffer, cpu.error_ptr(), cpu.error_len())));
+}
+
+async function init({ engine, gpuScript, module, weights }) {
+  if (engine === "webgpu") {
+    importScripts(gpuScript); // defines ReuseGPU and enhanceSegment
+    gpu = await ReuseGPU.create(weights);
+    gpu.device.lost.then((i) => postMessage({ type: "error", message: `GPU lost: ${i.message || i.reason}` }));
+    return;
+  }
+  const instance = await WebAssembly.instantiate(module, {
+    env: { progress: (p) => postMessage({ type: "progress", id: current, p }) },
+  });
+  cpu = instance.exports;
+  const floats = Math.ceil(weights.byteLength / 4);
+  const ptr = cpu.alloc_f32(floats);
+  new Uint8Array(cpu.memory.buffer, ptr, weights.byteLength).set(new Uint8Array(weights));
+  const failed = cpu.load_model(ptr, weights.byteLength);
+  cpu.free_f32(ptr, floats);
+  check(failed);
+}
+
+async function clean({ x, rate }) {
+  if (gpu) return (await enhanceSegment(gpu, x, rate)).wav;
+  const ptr = cpu.alloc_f32(x.length);
+  new Float32Array(cpu.memory.buffer, ptr, x.length).set(x);
+  check(cpu.enhance(ptr, x.length, rate));
+  const y = new Float32Array(cpu.memory.buffer, ptr, x.length).slice();
+  cpu.free_f32(ptr, x.length);
+  return y;
+}
+
+self.onmessage = async ({ data }) => {
+  try {
+    if (data.type === "init") {
+      await init(data);
+      postMessage({ type: "ready" });
+    } else {
+      current = data.id;
+      const y = await clean(data);
+      postMessage({ type: "done", id: data.id, y }, [y.buffer]);
+    }
+  } catch (e) {
+    postMessage({ type: "error", message: e.message || String(e) });
+  }
+};
+</script>
+
+<script type="module">
+// Decoding, chunk planning, overlap-add and WAV output.
+const RATES = [8000, 16000, 22050, 24000, 32000, 44100, 48000];
+
+// Sample rate from a WAV header, else null (other containers are decoded at 48 kHz).
+function wavRate(buf) {
+  const v = new DataView(buf);
+  if (v.byteLength < 44 || v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57415645) return null;
+  for (let o = 12; o + 16 <= v.byteLength; ) {
+    if (v.getUint32(o) === 0x666d7420) return v.getUint32(o + 12, true);
+    const size = v.getUint32(o + 4, true);
+    o += 8 + size + (size & 1);
+  }
+  return null;
+}
+
+function pickRate(buf) {
+  const r = wavRate(buf) ?? 48000;
+  return RATES.find((x) => x >= r) ?? 48000;
+}
+
+// Any file the browser can decode -> mono samples at `rate`.
+async function decode(buf, rate) {
+  const audio = await new OfflineAudioContext(1, 1, rate).decodeAudioData(buf.slice(0));
+  const out = new Float32Array(audio.length);
+  for (let c = 0; c < audio.numberOfChannels; c++) {
+    const ch = audio.getChannelData(c);
+    for (let i = 0; i < ch.length; i++) out[i] += ch[i] / audio.numberOfChannels;
+  }
+  return out;
+}
+
+// Chunk starts as in NVIDIA's inference_chunk.py; the last chunk is aligned to the end.
+function plan(n, rate, hopFraction, seconds = 5) {
+  const size = seconds * rate, hop = Math.floor(hopFraction * size);
+  const count = Math.max(1, Math.ceil((n - size) / hop) + 1);
+  return Array.from({ length: count }, (_, i) => {
+    const start = i < count - 1 ? i * hop : Math.max(0, n - size);
+    return { start, end: Math.min(n, start + size) };
+  });
+}
+
+// Hann-weighted overlap-add. Chunks may arrive in any order.
+class Mixer {
+  constructor(n, size) {
+    this.out = new Float32Array(n);
+    this.sum = new Float32Array(n);
+    this.win = Float32Array.from({ length: size }, (_, i) => Math.max(1e-7, 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / size)));
+  }
+  add(start, x) {
+    for (let i = 0; i < x.length; i++) {
+      this.out[start + i] += x[i] * this.win[i];
+      this.sum[start + i] += this.win[i];
+    }
+  }
+  finish() {
+    for (let i = 0; i < this.out.length; i++) this.out[i] /= this.sum[i];
+    return this.out;
+  }
+}
+
+function wavBlob(x, rate) {
+  const buf = new ArrayBuffer(44 + x.length * 2), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + x.length * 2, true); str(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, x.length * 2, true);
+  for (let i = 0; i < x.length; i++) v.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, x[i])) * 32767), true);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+// ---------------------------------------------------------------- engine
+
+const HF = "https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE/resolve/31f82f2efad1095034492f236e8dac9239ba713b/";
+const MODEL_URL = HF + "model.safetensors";
+const MODEL_BYTES = 38592940;
+const MODEL_SHA256 = "06badaf4029b297f97f7fe48d62990b48d5482608210df577354e0d4e0ed70e1";
+// Absolute, because a worker started from a Blob URL can't resolve relative ones.
+const GPU_SCRIPT = new URL("lib/speech-cleanup/re-use-webgpu.js", location.href).href;
+let weights, wasmModule, workerUrl;
+
+async function verified(buf) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("") === MODEL_SHA256;
+}
+
+// Hugging Face redirects to signed URLs, which the HTTP cache can't reuse, so keep a copy in Cache Storage.
+async function loadWeights(onProgress, signal) {
+  if (weights) return weights;
+  const cache = await globalThis.caches?.open("speech-cleanup").catch(() => null);
+  const saved = await cache?.match(MODEL_URL);
+  if (saved) {
+    const buf = await saved.arrayBuffer();
+    if (await verified(buf)) return (weights = buf);
+    await cache.delete(MODEL_URL);
+  }
+  const res = await fetch(MODEL_URL, { signal });
+  if (!res.ok) throw new Error(`Model download failed (${res.status})`);
+  const parts = [];
+  let got = 0;
+  for (const reader = res.body.getReader(); ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    onProgress((got += value.length) / MODEL_BYTES);
+  }
+  const buf = await new Blob(parts).arrayBuffer();
+  if (!(await verified(buf))) throw new Error("The model download was damaged. Try again.");
+  await cache?.put(MODEL_URL, new Response(buf)).catch(() => {}); // storage may be full or blocked
+  return (weights = buf);
+}
+
+// CPU engine: Rust compiled to WebAssembly. A modified version of https://github.com/altunenes/re-use-rs
+// 0.4.0 (commit 88638f3e137848a50d6aca6906530ed2b2b72acc), used under the Apache License 2.0:
+// http://www.apache.org/licenses/LICENSE-2.0
+// Changes: offline CPU model only, weights loaded from memory, WASM SIMD matrix multiply and Mamba scan,
+// progress callback, lower memory use.
+async function loadWasm(signal) {
+  if (wasmModule) return wasmModule;
+  const res = await fetch("lib/speech-cleanup/re-use.wasm", { signal });
+  if (!res.ok) throw new Error(`CPU engine download failed (${res.status})`);
+  const bytes = await res.arrayBuffer();
+  if (!WebAssembly.validate(bytes)) throw new Error("This browser does not support relaxed SIMD in WebAssembly. Update it, or run on the GPU.");
+  return (wasmModule = await WebAssembly.compile(bytes));
+}
+
+// Splits the audio into overlapping chunks, spreads them over workers and mixes the results.
+async function enhance(x, rate, { engine, workers, hop, chunkSeconds, onProgress, signal }) {
+  const buf = await loadWeights((p) => onProgress("download", p), signal);
+  const module = engine === "wasm" ? await loadWasm(signal) : null;
+  workerUrl ??= URL.createObjectURL(new Blob([document.getElementById("worker-source").textContent], { type: "text/javascript" }));
+  const chunks = plan(x.length, rate, hop, chunkSeconds);
+  const mixer = new Mixer(x.length, chunkSeconds * rate);
+  const count = engine === "webgpu" ? 1 : Math.min(workers, chunks.length);
+  const part = new Float32Array(chunks.length);
+  const pool = [];
+  let next = 0, left = chunks.length;
+  try {
+    await new Promise((resolve, reject) => {
+      const cancel = () => reject(new DOMException("Cancelled", "AbortError"));
+      if (signal.aborted) return cancel();
+      signal.addEventListener("abort", cancel);
+      const tick = () => onProgress("clean", part.reduce((a, b) => a + b, 0) / chunks.length);
+      for (let w = 0; w < count; w++) {
+        const worker = new Worker(workerUrl);
+        pool.push(worker);
+        const give = () => {
+          if (next >= chunks.length) return;
+          const id = next++, { start, end } = chunks[id];
+          worker.postMessage({ type: "chunk", id, x: x.slice(start, end), rate });
+        };
+        worker.onerror = (e) => reject(new Error(e.message || "A worker failed to start"));
+        worker.onmessage = ({ data }) => {
+          if (data.type === "error") reject(new Error(data.message));
+          else if (data.type === "progress") { part[data.id] = data.p; tick(); }
+          else if (data.type === "ready") { tick(); give(); }
+          else if (data.type === "done") {
+            mixer.add(chunks[data.id].start, data.y);
+            part[data.id] = 1;
+            tick();
+            if (--left === 0) resolve();
+            else give();
+          }
+        };
+        worker.postMessage({ type: "init", engine, gpuScript: GPU_SCRIPT, module, weights: buf });
+      }
+    });
+  } finally {
+    pool.forEach((w) => w.terminate());
+  }
+  return mixer.finish();
+}
+
+// ---------------------------------------------------------------- page
+
+const $ = (id) => document.getElementById(id);
+const cores = navigator.hardwareConcurrency || 4;
+let file, abort, fileRate = 48000;
+
+// Phones and tablets kill a tab that uses too much memory, and Safari does not report how much there is,
+// so they run one chunk at a time, short enough to fit a fixed budget. iPads can report a Mac user agent.
+const ua = navigator.userAgent;
+const mobile = /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const MOBILE_CHUNK_GB = 0.35;
+// Both engines need roughly 6.4 MB per second of audio per kHz (280 MB per second at 44.1 kHz).
+function chunkSeconds(rate) {
+  if (!mobile) return 5;
+  const fit = MOBILE_CHUNK_GB / ((0.0064 * rate) / 1000);
+  return Math.max(1, Math.min(5, Math.floor(fit * 2) / 2));
+}
+
+// Measured peak per CPU worker: about 1.2 GB for a 5 second chunk at 44.1 kHz.
+const gbPerWorker = (rate) => 0.1 + ((1.1 * rate) / 44100) * (chunkSeconds(rate) / 5);
+const chosenRate = () => ($("rate").value === "auto" ? fileRate : Number($("rate").value));
+
+// Use up to half of the reported memory (browsers round and cap this figure), leaving two cores free.
+function updateSettings() {
+  const gb = gbPerWorker(chosenRate());
+  const fit = Math.floor(((navigator.deviceMemory || 8) * 0.5) / gb);
+  $("workers").value = mobile ? 1 : Math.max(1, Math.min(cores - 2, fit));
+  $("memnote").textContent = `about ${gb.toFixed(1)} GB of memory each`;
+  document.querySelectorAll(".cpu-only").forEach((el) => (el.hidden = $("engine").value !== "wasm"));
+}
+
+function status(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+async function choose(f) {
+  file = f;
+  fileRate = pickRate(await f.arrayBuffer());
+  updateSettings();
+  URL.revokeObjectURL($("in").src);
+  $("in").src = URL.createObjectURL(f);
+  $("drop-text").textContent = f.name;
+  $("original").hidden = false;
+  $("result").hidden = true;
+  $("go").disabled = Boolean(abort);
+  status("");
+}
+
+async function run() {
+  const source = file;
+  $("go").disabled = true;
+  $("cancel").hidden = $("bar").hidden = false;
+  $("result").hidden = true;
+  $("bar").value = 0;
+  abort = new AbortController();
+  const t0 = performance.now();
+  try {
+    status("Decoding…");
+    const rate = chosenRate();
+    let x;
+    try {
+      x = await decode(await source.arrayBuffer(), rate);
+    } catch {
+      throw new Error("This browser could not decode that file. Try WAV, MP3 or M4A.");
+    }
+    if (!x.length) throw new Error("That file has no audio.");
+    const y = await enhance(x, rate, {
+      engine: $("engine").value,
+      workers: mobile ? 1 : Math.max(1, Number($("workers").value) || 1),
+      chunkSeconds: chunkSeconds(rate),
+      hop: 1 - Number($("overlap").value),
+      signal: abort.signal,
+      onProgress: (stage, p) => {
+        $("bar").value = p;
+        status(stage === "download" ? `Downloading the model: ${Math.round(p * 100)}%` : `Cleaning: ${Math.round(p * 100)}%`);
+      },
+    });
+    URL.revokeObjectURL($("out").src);
+    $("out").src = $("download").href = URL.createObjectURL(wavBlob(y, rate));
+    $("download").download = source.name.replace(/\.[^.]+$/, "") + "-clean.wav";
+    $("result").hidden = false;
+    status(`Cleaned ${(x.length / rate).toFixed(1)} seconds of audio at ${rate / 1000} kHz in ${((performance.now() - t0) / 1000).toFixed(1)} seconds.`);
+  } catch (e) {
+    const cancelled = e.name === "AbortError";
+    status(cancelled ? "Cancelled." : e.message, !cancelled);
+  } finally {
+    abort = null;
+    $("go").disabled = false;
+    $("cancel").hidden = $("bar").hidden = true;
+  }
+}
+
+$("file").addEventListener("change", () => $("file").files[0] && choose($("file").files[0]));
+$("drop-zone").addEventListener("dragover", (e) => {
+  e.preventDefault();
+  $("drop-zone").classList.add("drag-over");
+});
+$("drop-zone").addEventListener("dragleave", () => $("drop-zone").classList.remove("drag-over"));
+$("drop-zone").addEventListener("drop", (e) => {
+  e.preventDefault();
+  $("drop-zone").classList.remove("drag-over");
+  if (e.dataTransfer.files[0]) choose(e.dataTransfer.files[0]);
+});
+$("sample").addEventListener("click", async () => {
+  try {
+    const res = await fetch(HF + "noisy_audio/mic_test2.wav");
+    if (!res.ok) throw new Error(res.status);
+    await choose(new File([await res.blob()], "mic_test2.wav", { type: "audio/wav" }));
+  } catch {
+    status("The sample could not be downloaded.", true);
+  }
+});
+$("rate").addEventListener("change", updateSettings);
+$("engine").addEventListener("change", updateSettings);
+$("go").addEventListener("click", run);
+$("cancel").addEventListener("click", () => abort?.abort());
+
+if (mobile) {
+  $("rate").value = "16000";
+  $("workers").max = 1;
+}
+updateSettings();
+
+// The GPU engine's largest kernel needs 32 KB of workgroup memory.
+const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
+if (!adapter || adapter.limits.maxComputeWorkgroupStorageSize < 32768) {
+  $("engine").value = "wasm";
+  $("engine").querySelector("[value=webgpu]").disabled = true;
+  updateSettings();
+}
+</script>
+</body>
+</html>
