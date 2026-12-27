@@ -1,0 +1,3 @@
+Speech cleanup removes background noise and echo from an audio or video file using NVIDIA's RE-USE model, running entirely in the browser so the recording is never uploaded. Users choose a file or the built-in sample, pick a GPU (WebGPU) or CPU (WebAssembly) engine, and adjust sample rate, chunk overlap, and worker count, with memory use estimated for each setting. The model (about 39 MB) is downloaded once from Hugging Face, verified by SHA-256 hash, and cached in Cache Storage before the cleaned audio is previewed and offered as a WAV download.
+
+<!-- Generated from commit: 38ab85abfd21c91f214798c7d2f8692ec03f943f -->
