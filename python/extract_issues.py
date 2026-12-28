@@ -24,8 +24,8 @@ def extract_issue_numbers(range_spec: str) -> str:
             text=True,
             check=True,
         )
-    except subprocess.CalledProcessError as e:
-        err = e.stderr.strip() if e.stderr else "git log failed"
+    except (subprocess.CalledProcessError, ValueError) as e:
+        err = e.stderr.strip() if isinstance(e, subprocess.CalledProcessError) and e.stderr else str(e)
         print(f"Error: {err}", file=sys.stderr)
         sys.exit(1)
 
